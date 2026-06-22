@@ -1,0 +1,11 @@
+{
+  "milestones": [
+    {"threshold": 100, "icon": "🏆", "name": "100天坚持·脱胎换骨"},
+    {"threshold": 60, "icon": "💎", "name": "60天坚持·持之以恒"},
+    {"threshold": 30, "icon": "🥇", "name": "30天坚持·习惯养成"},
+    {"threshold": 21, "icon": "🌟", "name": "21天坚持·行为固化"},
+    {"threshold": 14, "icon": "🔥", "name": "14天坚持·渐入佳境"},
+    {"threshold": 7, "icon": "🎯", "name": "7天坚持·初露锋芒"},
+    {"threshold": 3, "icon": "🌱", "name": "3天坚持·成功起步"}
+  ]
+}
