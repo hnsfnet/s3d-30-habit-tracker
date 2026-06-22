@@ -211,3 +211,120 @@ def get_calendar_data(habit_id: int, year: int, month: int) -> Dict[str, Any]:
         "month": month,
         "weeks": weeks_data,
     }
+
+
+def get_longest_streak(habit_id: int) -> int:
+    dates = get_checkin_dates(habit_id)
+    if not dates:
+        return 0
+    sorted_dates = sorted(dates)
+    longest = 1
+    current = 1
+    for i in range(1, len(sorted_dates)):
+        d_prev = date.fromisoformat(sorted_dates[i - 1])
+        d_curr = date.fromisoformat(sorted_dates[i])
+        if (d_curr - d_prev).days == 1:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 1
+    return longest
+
+
+def get_last_checkin_date(habit_id: int) -> Optional[date]:
+    dates = get_checkin_dates(habit_id)
+    if not dates:
+        return None
+    return max(date.fromisoformat(d) for d in dates)
+
+
+def get_week_range(ref_date: Optional[date] = None) -> tuple:
+    if ref_date is None:
+        ref_date = date.today()
+    monday = ref_date - timedelta(days=ref_date.weekday())
+    sunday = monday + timedelta(days=6)
+    return monday, sunday
+
+
+def get_week_checkins_for_date(habit_id: int, ref_date: Optional[date] = None) -> int:
+    dates = get_checkin_dates(habit_id)
+    monday, sunday = get_week_range(ref_date)
+    week_set = set()
+    cur = monday
+    while cur <= sunday:
+        week_set.add(cur.isoformat())
+        cur += timedelta(days=1)
+    return len(dates & week_set)
+
+
+def get_last_week_checkins(habit_id: int) -> int:
+    today = date.today()
+    last_week = today - timedelta(days=7)
+    return get_week_checkins_for_date(habit_id, last_week)
+
+
+def get_checkins_in_range(habit_id: int, start: date, end: date) -> List[str]:
+    dates = get_checkin_dates(habit_id)
+    result = []
+    cur = start
+    while cur <= end:
+        s = cur.isoformat()
+        if s in dates:
+            result.append(s)
+        cur += timedelta(days=1)
+    return result
+
+
+def get_all_checkins_with_habits(start_date: Optional[date] = None, end_date: Optional[date] = None) -> List[Dict[str, Any]]:
+    conn = get_connection()
+    cur = conn.cursor()
+    query = """
+        SELECT h.name as habit_name, h.target_frequency, c.checkin_date, c.created_at
+        FROM checkins c
+        JOIN habits h ON c.habit_id = h.id
+    """
+    conditions = []
+    params = []
+    if start_date:
+        conditions.append("c.checkin_date >= ?")
+        params.append(start_date.isoformat())
+    if end_date:
+        conditions.append("c.checkin_date <= ?")
+        params.append(end_date.isoformat())
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " ORDER BY c.checkin_date DESC, h.name"
+    cur.execute(query, params)
+    rows = cur.fetchall()
+    conn.close()
+
+    all_habits = get_all_habits()
+    habit_map = {h["name"]: dict(h) for h in all_habits}
+
+    result = []
+    for row in rows:
+        freq = db_parse_frequency_wrapper(row["target_frequency"])
+        target_type = freq["type"]
+        target_count = freq["count"]
+        achieved = False
+        if target_type == "daily":
+            achieved = True
+        else:
+            checkin_date_obj = date.fromisoformat(row["checkin_date"])
+            week_count = get_week_checkins_for_date(
+                habit_map[row["habit_name"]]["id"],
+                checkin_date_obj
+            )
+            achieved = week_count >= target_count
+        result.append({
+            "习惯名": row["habit_name"],
+            "目标频率": row["target_frequency"],
+            "打卡日期": row["checkin_date"],
+            "是否达标": "是" if achieved else "否",
+        })
+    return result
+
+
+def db_parse_frequency_wrapper(freq_str: str) -> Dict[str, Any]:
+    return parse_frequency(freq_str)
+

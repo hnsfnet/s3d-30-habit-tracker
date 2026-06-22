@@ -195,26 +195,230 @@ with tab2:
 
         st.divider()
 
+        st.subheader("📦 数据导出")
+        ex_col1, ex_col2, ex_col3, ex_col4 = st.columns([2, 2, 1, 1])
+        with ex_col1:
+            export_start = st.date_input("起始日期", value=date.today() - timedelta(days=30), key="export_start")
+        with ex_col2:
+            export_end = st.date_input("结束日期", value=date.today(), key="export_end")
+        with ex_col3:
+            preset = st.selectbox("快速选择", ["自定义", "最近 7 天", "最近 30 天", "最近 90 天", "全部"], index=2, key="export_preset")
+            if preset == "最近 7 天":
+                export_start = date.today() - timedelta(days=7)
+            elif preset == "最近 30 天":
+                export_start = date.today() - timedelta(days=30)
+            elif preset == "最近 90 天":
+                export_start = date.today() - timedelta(days=90)
+            elif preset == "全部":
+                export_start = None
+        with ex_col4:
+            st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+            export_data = db.get_all_checkins_with_habits(export_start, export_end)
+            df_export = pd.DataFrame(export_data)
+            if len(df_export) == 0:
+                st.download_button(
+                    "📥 导出 CSV",
+                    data="习惯名,目标频率,打卡日期,是否达标\n",
+                    file_name=f"habit_checkins_{date.today().isoformat()}.csv",
+                    mime="text/csv",
+                    disabled=True,
+                )
+            else:
+                csv_bytes = df_export.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    f"📥 导出 CSV ({len(df_export)}条)",
+                    data=csv_bytes,
+                    file_name=f"habit_checkins_{date.today().isoformat()}.csv",
+                    mime="text/csv",
+                )
+
+        st.divider()
+
+        col_report1, col_report2 = st.columns([1, 5])
+        with col_report1:
+            generate_weekly = st.button("📝 生成本周报告", use_container_width=True)
+        with col_report2:
+            st.caption("统计本周（周一到周日）各习惯完成情况，对比上周变化并生成 Markdown 报告")
+        if generate_weekly:
+            today = date.today()
+            week_monday, week_sunday = db.get_week_range(today)
+            last_monday = week_monday - timedelta(days=7)
+            last_sunday = week_sunday - timedelta(days=7)
+
+            weekly_stats = []
+            total_rate_sum = 0.0
+            rate_count = 0
+            best_habit = None
+            worst_habit = None
+            best_rate = -1
+            worst_rate = 2
+
+            for habit in habits:
+                hid = habit["id"]
+                freq = db.parse_frequency(habit["target_frequency"])
+                if freq["type"] == "weekly":
+                    week_target = freq["count"]
+                else:
+                    days_in_week = (min(today, week_sunday) - week_monday).days + 1
+                    week_target = days_in_week
+
+                week_done = db.get_week_checkins_for_date(hid, today)
+                last_week_done = db.get_week_checkins_for_date(hid, last_monday)
+
+                week_rate = week_done / max(week_target, 1)
+                week_rate = min(week_rate, 1.0)
+                total_rate_sum += week_rate
+                rate_count += 1
+
+                delta = week_done - last_week_done
+                if delta > 0:
+                    delta_str = f"↑ +{delta}"
+                elif delta < 0:
+                    delta_str = f"↓ {delta}"
+                else:
+                    delta_str = "→ 0"
+
+                if week_rate > best_rate:
+                    best_rate = week_rate
+                    best_habit = habit["name"]
+                if week_rate < worst_rate:
+                    worst_rate = week_rate
+                    worst_habit = habit["name"]
+
+                weekly_stats.append({
+                    "name": habit["name"],
+                    "target": habit["target_frequency"],
+                    "week_done": week_done,
+                    "week_target": week_target,
+                    "rate": week_rate,
+                    "last_week_done": last_week_done,
+                    "delta": delta,
+                    "delta_str": delta_str,
+                })
+
+            avg_rate = total_rate_sum / max(rate_count, 1)
+
+            if avg_rate >= 0.9:
+                encouragement = "🔥 本周表现逆天！你已经脱胎换骨，继续保持这份状态，人生就是不断超越昨天的自己！"
+            elif avg_rate >= 0.7:
+                encouragement = "💪 太棒了！本周整体表现优秀，大部分习惯都在稳步坚持，你的自律正在雕刻未来的你。"
+            elif avg_rate >= 0.5:
+                encouragement = "🌱 不错的一周！已经超过一半的目标了，再加把劲，下周就是破茧成蝶的时刻。"
+            elif avg_rate >= 0.3:
+                encouragement = "🙂 这周虽然有些松懈，但你依然在路上。别和别人比，和昨天的自己比就好。下周我们重新出发！"
+            else:
+                encouragement = "💡 这周的坚持不太理想，但没关系——养成习惯本来就是螺旋上升的过程。不要自责，只需要下周一睁开眼的那个清晨，重新点下第一个打卡按钮就够了。"
+
+            lines = []
+            lines.append(f"# 📊 每周习惯报告（{week_monday.isoformat()} ~ {min(today, week_sunday).isoformat()}）")
+            lines.append("")
+            lines.append("## 📈 本周总览")
+            lines.append("")
+            lines.append(f"- **习惯总数**：{len(habits)} 个")
+            lines.append(f"- **本周平均完成率**：{int(avg_rate * 100)}%")
+            lines.append(f"- **本周之星 ⭐**：{best_habit}（完成率 {int(best_rate * 100)}%）")
+            lines.append(f"- **需要加油 💪**：{worst_habit}（完成率 {int(worst_rate * 100)}%）")
+            lines.append("")
+            lines.append("## 📋 各习惯详情")
+            lines.append("")
+            lines.append("| 习惯 | 目标 | 本周完成 | 完成率 | 上周完成 | 周变化 |")
+            lines.append("|------|------|----------|--------|----------|--------|")
+            for s in weekly_stats:
+                lines.append(f"| {s['name']} | {s['target']} | {s['week_done']}/{s['week_target']} | {int(s['rate']*100)}% | {s['last_week_done']} | {s['delta_str']} |")
+            lines.append("")
+            lines.append("## 🔮 本周对比上周")
+            lines.append("")
+            up = sum(1 for s in weekly_stats if s['delta'] > 0)
+            down = sum(1 for s in weekly_stats if s['delta'] < 0)
+            flat = sum(1 for s in weekly_stats if s['delta'] == 0)
+            lines.append(f"- 进步习惯：{up} 个")
+            lines.append(f"- 退步习惯：{down} 个")
+            lines.append(f"- 持平习惯：{flat} 个")
+            lines.append("")
+            lines.append("## 💬 写给你的话")
+            lines.append("")
+            lines.append(f"> {encouragement}")
+            lines.append("")
+            report_md = "\n".join(lines)
+
+            st.success("✅ 周报已生成！")
+            with st.expander("查看周报", expanded=True):
+                st.markdown(report_md)
+            col_dl1, _ = st.columns([1, 5])
+            with col_dl1:
+                st.download_button(
+                    "⬇️ 下载 Markdown",
+                    data=report_md,
+                    file_name=f"weekly_report_{week_monday.isoformat()}.md",
+                    mime="text/markdown",
+                )
+
+        st.divider()
+
+        milestones = [
+            (100, "🏆", "100天坚持·脱胎换骨"),
+            (30, "🥇", "30天坚持·习惯养成"),
+            (7, "🎯", "7天坚持·初露锋芒"),
+        ]
+
+        def get_milestone(longest):
+            for threshold, icon, name in milestones:
+                if longest >= threshold:
+                    return icon, name
+            return None, None
+
+        today = date.today()
         for habit in habits:
             with st.container():
-                col_name, col_streak, col_week, col_rate = st.columns([3, 1.5, 1.5, 3])
+                col_name, col_streak, col_week, col_rate = st.columns([3, 1.8, 1.5, 3])
                 with col_name:
-                    st.markdown(f"### {habit['name']}")
-                    st.caption(f"目标：{habit['target_frequency']}")
+                    longest = db.get_longest_streak(habit["id"])
+                    ms_icon, ms_name = get_milestone(longest)
+                    title_parts = [f"### {habit['name']}"]
+                    if ms_icon:
+                        title_parts.append(f"{ms_icon}")
+                    st.markdown(" ".join(title_parts))
+                    caption_parts = [f"目标：{habit['target_frequency']}"]
+                    if ms_name:
+                        caption_parts.append(f"🏅 成就：{ms_name}")
+                    st.caption(" ｜ ".join(caption_parts))
+
                 with col_streak:
-                    streak = db.get_streak(habit["id"])
-                    st.metric("🔥 连续打卡", f"{streak} 天")
+                    current = db.get_streak(habit["id"])
+                    longest = db.get_longest_streak(habit["id"])
+                    st.markdown(f"**🔥 当前连续**：{current} 天")
+                    st.markdown(f"**🏆 最长连续**：{longest} 天")
+
                 with col_week:
                     freq = db.parse_frequency(habit["target_frequency"])
                     week_done = db.get_week_checkins(habit["id"])
                     week_target = freq["count"] if freq["type"] == "weekly" else 7
                     st.metric("📅 本周完成", f"{week_done} / {week_target}")
+
                 with col_rate:
                     rate = db.get_completion_rate(habit["id"])
                     st.markdown(f"**完成率**：{int(rate * 100)}%")
                     st.progress(rate)
 
-                if db.has_checked_in_today(habit["id"]):
+                checked_today = db.has_checked_in_today(habit["id"])
+                last_checkin = db.get_last_checkin_date(habit["id"])
+                need_warning = False
+                warning_msg = ""
+                if not checked_today and last_checkin is not None:
+                    freq = db.parse_frequency(habit["target_frequency"])
+                    if freq["type"] == "daily":
+                        expected_gap = 1
+                    else:
+                        expected_gap = max(7 / max(freq["count"], 1), 1)
+                    threshold = expected_gap * 0.8
+                    days_gap = (today - last_checkin).days
+                    if days_gap >= threshold:
+                        need_warning = True
+                        warning_msg = f"⚠️ 快去打卡，别断了！（距上次打卡已过 {days_gap} 天）"
+
+                if need_warning:
+                    st.warning(warning_msg)
+                elif checked_today:
                     st.success(f"✅ 今天已打卡")
                 else:
                     if st.button(f"🔘 打卡「{habit['name']}」", key=f"overview_checkin_{habit['id']}"):
@@ -222,3 +426,4 @@ with tab2:
                         st.rerun()
 
                 st.divider()
+
