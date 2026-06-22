@@ -6,9 +6,20 @@ from typing import Optional, List, Dict, Any
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "habits.db")
 
 
+def get_local_today() -> date:
+    return date.today()
+
+
+def get_local_now() -> datetime:
+    return datetime.now()
+
+
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("PRAGMA foreign_keys = ON")
+    conn.commit()
     return conn
 
 
@@ -61,7 +72,7 @@ def add_habit(name: str, target_frequency: str, start_date: str, end_date: Optio
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO habits (name, target_frequency, start_date, end_date, created_at) VALUES (?, ?, ?, ?, ?)",
-        (name, target_frequency, start_date, end_date, datetime.now().isoformat()),
+        (name, target_frequency, start_date, end_date, get_local_now().isoformat()),
     )
     conn.commit()
     habit_id = cur.lastrowid
@@ -98,13 +109,13 @@ def delete_habit(habit_id: int) -> None:
 
 def add_checkin(habit_id: int, checkin_date: Optional[str] = None) -> bool:
     if checkin_date is None:
-        checkin_date = date.today().isoformat()
+        checkin_date = get_local_today().isoformat()
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute(
             "INSERT INTO checkins (habit_id, checkin_date, created_at) VALUES (?, ?, ?)",
-            (habit_id, checkin_date, datetime.now().isoformat()),
+            (habit_id, checkin_date, get_local_now().isoformat()),
         )
         conn.commit()
         conn.close()
@@ -139,7 +150,7 @@ def get_checkin_dates(habit_id: int) -> set:
 
 
 def has_checked_in_today(habit_id: int) -> bool:
-    today = date.today().isoformat()
+    today = get_local_today().isoformat()
     dates = get_checkin_dates(habit_id)
     return today in dates
 
@@ -148,9 +159,11 @@ def get_streak(habit_id: int) -> int:
     dates = get_checkin_dates(habit_id)
     if not dates:
         return 0
-    today = date.today()
-    streak = 0
+    today = get_local_today()
     current = today
+    if today.isoformat() not in dates:
+        current = today - timedelta(days=1)
+    streak = 0
     while current.isoformat() in dates:
         streak += 1
         current -= timedelta(days=1)
@@ -159,7 +172,7 @@ def get_streak(habit_id: int) -> int:
 
 def get_week_checkins(habit_id: int) -> int:
     dates = get_checkin_dates(habit_id)
-    today = date.today()
+    today = get_local_today()
     monday = today - timedelta(days=today.weekday())
     week_dates = set()
     for i in range(7):
@@ -175,7 +188,7 @@ def get_completion_rate(habit_id: int) -> float:
     dates = get_checkin_dates(habit_id)
     start = date.fromisoformat(habit["start_date"])
     end_str = habit["end_date"]
-    end = date.fromisoformat(end_str) if end_str else date.today()
+    end = date.fromisoformat(end_str) if end_str else get_local_today()
     if end < start:
         return 0.0
     total_days = (end - start).days + 1
@@ -240,7 +253,7 @@ def get_last_checkin_date(habit_id: int) -> Optional[date]:
 
 def get_week_range(ref_date: Optional[date] = None) -> tuple:
     if ref_date is None:
-        ref_date = date.today()
+        ref_date = get_local_today()
     monday = ref_date - timedelta(days=ref_date.weekday())
     sunday = monday + timedelta(days=6)
     return monday, sunday
@@ -258,7 +271,7 @@ def get_week_checkins_for_date(habit_id: int, ref_date: Optional[date] = None) -
 
 
 def get_last_week_checkins(habit_id: int) -> int:
-    today = date.today()
+    today = get_local_today()
     last_week = today - timedelta(days=7)
     return get_week_checkins_for_date(habit_id, last_week)
 
@@ -279,9 +292,9 @@ def get_all_checkins_with_habits(start_date: Optional[date] = None, end_date: Op
     conn = get_connection()
     cur = conn.cursor()
     query = """
-        SELECT h.name as habit_name, h.target_frequency, c.checkin_date, c.created_at
+        SELECT h.id as habit_id, h.name as habit_name, h.target_frequency, c.checkin_date, c.created_at
         FROM checkins c
-        JOIN habits h ON c.habit_id = h.id
+        LEFT JOIN habits h ON c.habit_id = h.id
     """
     conditions = []
     params = []
@@ -299,32 +312,41 @@ def get_all_checkins_with_habits(start_date: Optional[date] = None, end_date: Op
     conn.close()
 
     all_habits = get_all_habits()
-    habit_map = {h["name"]: dict(h) for h in all_habits}
+    habit_map = {h["id"]: dict(h) for h in all_habits}
 
     result = []
     for row in rows:
-        freq = db_parse_frequency_wrapper(row["target_frequency"])
-        target_type = freq["type"]
-        target_count = freq["count"]
-        achieved = False
-        if target_type == "daily":
-            achieved = True
-        else:
-            checkin_date_obj = date.fromisoformat(row["checkin_date"])
-            week_count = get_week_checkins_for_date(
-                habit_map[row["habit_name"]]["id"],
-                checkin_date_obj
-            )
-            achieved = week_count >= target_count
-        result.append({
-            "习惯名": row["habit_name"],
-            "目标频率": row["target_frequency"],
-            "打卡日期": row["checkin_date"],
-            "是否达标": "是" if achieved else "否",
-        })
+        habit_id = row["habit_id"]
+        habit_name = row["habit_name"]
+        target_freq = row["target_frequency"]
+
+        if habit_id is None or habit_name is None or target_freq is None:
+            continue
+
+        try:
+            freq = parse_frequency(target_freq)
+            target_type = freq["type"]
+            target_count = freq["count"]
+            achieved = False
+            if target_type == "daily":
+                achieved = True
+            else:
+                if habit_id in habit_map:
+                    checkin_date_obj = date.fromisoformat(row["checkin_date"])
+                    week_count = get_week_checkins_for_date(
+                        habit_id,
+                        checkin_date_obj
+                    )
+                    achieved = week_count >= target_count
+
+            result.append({
+                "习惯名": habit_name,
+                "目标频率": target_freq,
+                "打卡日期": row["checkin_date"],
+                "是否达标": "是" if achieved else "否",
+            })
+        except Exception:
+            continue
+
     return result
-
-
-def db_parse_frequency_wrapper(freq_str: str) -> Dict[str, Any]:
-    return parse_frequency(freq_str)
 

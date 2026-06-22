@@ -20,7 +20,7 @@ with st.sidebar:
             name = st.text_input("习惯名称", placeholder="比如：每天读书")
             freq_options = ["每天", "每周1次", "每周2次", "每周3次", "每周4次", "每周5次", "每周6次", "每周7次"]
             target_frequency = st.selectbox("目标频率", freq_options, index=0)
-            start_date = st.date_input("开始日期", value=date.today())
+            start_date = st.date_input("开始日期", value=db.get_local_today())
             end_date = st.date_input("结束日期（可选）", value=None)
             submitted = st.form_submit_button("添加习惯")
             if submitted:
@@ -97,7 +97,7 @@ with tab1:
 
             st.divider()
 
-            today = date.today()
+            today = db.get_local_today()
             year = st.selectbox("选择年份", range(today.year - 2, today.year + 1), index=2)
             month = st.selectbox("选择月份", range(1, 13), index=today.month - 1)
 
@@ -198,17 +198,17 @@ with tab2:
         st.subheader("📦 数据导出")
         ex_col1, ex_col2, ex_col3, ex_col4 = st.columns([2, 2, 1, 1])
         with ex_col1:
-            export_start = st.date_input("起始日期", value=date.today() - timedelta(days=30), key="export_start")
+            export_start = st.date_input("起始日期", value=db.get_local_today() - timedelta(days=30), key="export_start")
         with ex_col2:
-            export_end = st.date_input("结束日期", value=date.today(), key="export_end")
+            export_end = st.date_input("结束日期", value=db.get_local_today(), key="export_end")
         with ex_col3:
             preset = st.selectbox("快速选择", ["自定义", "最近 7 天", "最近 30 天", "最近 90 天", "全部"], index=2, key="export_preset")
             if preset == "最近 7 天":
-                export_start = date.today() - timedelta(days=7)
+                export_start = db.get_local_today() - timedelta(days=7)
             elif preset == "最近 30 天":
-                export_start = date.today() - timedelta(days=30)
+                export_start = db.get_local_today() - timedelta(days=30)
             elif preset == "最近 90 天":
-                export_start = date.today() - timedelta(days=90)
+                export_start = db.get_local_today() - timedelta(days=90)
             elif preset == "全部":
                 export_start = None
         with ex_col4:
@@ -219,7 +219,7 @@ with tab2:
                 st.download_button(
                     "📥 导出 CSV",
                     data="习惯名,目标频率,打卡日期,是否达标\n",
-                    file_name=f"habit_checkins_{date.today().isoformat()}.csv",
+                    file_name=f"habit_checkins_{db.get_local_today().isoformat()}.csv",
                     mime="text/csv",
                     disabled=True,
                 )
@@ -228,7 +228,7 @@ with tab2:
                 st.download_button(
                     f"📥 导出 CSV ({len(df_export)}条)",
                     data=csv_bytes,
-                    file_name=f"habit_checkins_{date.today().isoformat()}.csv",
+                    file_name=f"habit_checkins_{db.get_local_today().isoformat()}.csv",
                     mime="text/csv",
                 )
 
@@ -240,7 +240,7 @@ with tab2:
         with col_report2:
             st.caption("统计本周（周一到周日）各习惯完成情况，对比上周变化并生成 Markdown 报告")
         if generate_weekly:
-            today = date.today()
+            today = db.get_local_today()
             week_monday, week_sunday = db.get_week_range(today)
             last_monday = week_monday - timedelta(days=7)
             last_sunday = week_sunday - timedelta(days=7)
@@ -367,7 +367,7 @@ with tab2:
                     return icon, name
             return None, None
 
-        today = date.today()
+        today = db.get_local_today()
         for habit in habits:
             with st.container():
                 col_name, col_streak, col_week, col_rate = st.columns([3, 1.8, 1.5, 3])
